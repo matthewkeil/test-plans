@@ -31,13 +31,13 @@ import { tcp } from '@libp2p/tcp';
 import { noise } from '@chainsafe/libp2p-noise';
 import { yamux } from '@chainsafe/libp2p-yamux';
 import { identify } from '@libp2p/identify';
-import { gossipsub, type GossipSub } from '@chainsafe/libp2p-gossipsub';
+import { gossipsub, type GossipSub, type Message, type PartialMessage } from '@chainsafe/libp2p-gossipsub';
 import { generateKeyPairFromSeed } from '@libp2p/crypto/keys';
 import { peerIdFromPrivateKey } from '@libp2p/peer-id';
 import { multiaddr } from '@multiformats/multiaddr';
 import { fromString as uint8ArrayFromString } from 'uint8arrays/from-string';
 import { toString as uint8ArrayToString } from 'uint8arrays/to-string';
-import type { PeerId, PrivateKey, Message } from '@libp2p/interface';
+import type { PeerId, PrivateKey } from '@libp2p/interface';
 
 // Types for script instructions
 interface GossipSubParams {
@@ -329,8 +329,6 @@ async function initGossipSub(params: GossipSubParams): Promise<void> {
       // to prevent idle connections from being closed
       inboundSocketInactivityTimeout: 600000, // 10 minutes
       outboundSocketInactivityTimeout: 600000, // 10 minutes
-      // Close timeout also extended
-      socketCloseTimeout: 60000, // 1 minute
     })],
     connectionEncrypters: [noise()],
     streamMuxers: [yamux({
@@ -342,7 +340,6 @@ async function initGossipSub(params: GossipSubParams): Promise<void> {
       // Increase timeouts to prevent premature connection closure in Shadow
       // Default is 10 seconds which causes connections to close during idle periods
       inboundUpgradeTimeout: 120000, // 2 minutes
-      outboundUpgradeTimeout: 120000, // 2 minutes
       inboundStreamProtocolNegotiationTimeout: 120000, // 2 minutes
       outboundStreamProtocolNegotiationTimeout: 120000, // 2 minutes
     },
@@ -359,8 +356,6 @@ async function initGossipSub(params: GossipSubParams): Promise<void> {
         Dhi: params.Dhi ?? 12,
         doPX: false,
         allowPublishToZeroTopicPeers: true,
-        // Enable partial messages
-        partialMessages: true,
         partsMetadataMerger: {
           merge(a: Uint8Array, b: Uint8Array): Uint8Array {
             const result = new Uint8Array(Math.max(a.length, b.length));
@@ -368,46 +363,6 @@ async function initGossipSub(params: GossipSubParams): Promise<void> {
               result[i] = (a[i] ?? 0) | (b[i] ?? 0);
             }
             return result;
-          },
-          hasAllParts(metadata: Uint8Array, totalParts: number): boolean {
-            let count = 0;
-            for (const byte of metadata) {
-              for (let bit = 0; bit < 8; bit++) {
-                if ((byte & (1 << bit)) !== 0) count++;
-              }
-            }
-            return count >= totalParts;
-          },
-          countParts(metadata: Uint8Array): number {
-            let count = 0;
-            for (const byte of metadata) {
-              for (let bit = 0; bit < 8; bit++) {
-                if ((byte & (1 << bit)) !== 0) count++;
-              }
-            }
-            return count;
-          },
-          getSetBits(metadata: Uint8Array): number[] {
-            const bits: number[] = [];
-            for (let byteIdx = 0; byteIdx < metadata.length; byteIdx++) {
-              for (let bit = 0; bit < 8; bit++) {
-                if ((metadata[byteIdx] & (1 << bit)) !== 0) {
-                  bits.push(byteIdx * 8 + bit);
-                }
-              }
-            }
-            return bits;
-          },
-        },
-        partialMessageExtension: {
-          onIncomingRpc(
-            peerId: PeerId,
-            topicID: Uint8Array,
-            groupID: Uint8Array,
-            partsMetadata: Uint8Array | undefined,
-            partialMessage: Uint8Array | undefined
-          ): void {
-            handlePartialRpc(peerId, topicID, groupID, partsMetadata, partialMessage);
           },
         },
       }),
@@ -417,6 +372,11 @@ async function initGossipSub(params: GossipSubParams): Promise<void> {
   await libp2pHost.start();
 
   gossipsubRouter = libp2pHost.services.pubsub as GossipSub;
+
+  // Listen for partial message events (replaces the old partialMessageExtension callback)
+  gossipsubRouter.addEventListener('gossipsub:partial-message', (evt) => {
+    handlePartialRpc(evt.detail);
+  });
 
   // Add connection event listeners for debugging
   libp2pHost.addEventListener('connection:close', (evt) => {
@@ -599,22 +559,25 @@ function publishPartial(topicId: string, groupId: number, _targetNodeIds?: numbe
     }
   }
 
-  gossipsubRouter.publishPartial(partialMsg, topicId);
+  const result = partialMsg.partialMessageBytes(null);
+  gossipsubRouter.publishPartial({
+    topic: topicId,
+    groupID: partialMsg.groupId(),
+    partialMessage: result.bytesToSend ?? undefined,
+    partsMetadata: partialMsg.partsMetadata(),
+  });
   console.error(`Published partial message groupId=${groupId} to topic ${topicId}`);
 }
 
-function handlePartialRpc(
-  fromPeerId: PeerId,
-  topicID: Uint8Array,
-  groupID: Uint8Array,
-  partsMetadata: Uint8Array | undefined,
-  partialMessage: Uint8Array | undefined
-): void {
-  const topicStr = uint8ArrayToString(topicID);
+function handlePartialRpc(msg: PartialMessage): void {
+  const topicStr = msg.topic;
+  const groupID = msg.groupID;
+  const partsMetadata = msg.partsMetadata;
+  const partialMessage = msg.partialMessage;
   const groupIdView = new DataView(groupID.buffer, groupID.byteOffset, groupID.byteLength);
   const groupId = groupIdView.getBigInt64(0, false);
 
-  console.error(`handlePartialRpc: from=${fromPeerId.toString().slice(0, 16)}... topic=${topicStr} groupId=${groupId} metaLen=${partsMetadata?.length ?? 0} msgLen=${partialMessage?.length ?? 0}`);
+  console.error(`handlePartialRpc: topic=${topicStr} groupId=${groupId} metaLen=${partsMetadata?.length ?? 0} msgLen=${partialMessage?.length ?? 0}`);
 
   // Get or create the partial message for this group
   let partialMsg = partialMessages.get(groupId);
@@ -648,7 +611,13 @@ function handlePartialRpc(
   // This is critical for chain topology where parts need to propagate through multiple hops
   if (receivedNewParts && gossipsubRouter) {
     console.error(`handlePartialRpc: republishing because we received new parts (before=${beforeParts} after=${afterParts})`);
-    gossipsubRouter.publishPartial(partialMsg, topicStr);
+    const republishResult = partialMsg.partialMessageBytes(null);
+    gossipsubRouter.publishPartial({
+      topic: topicStr,
+      groupID: partialMsg.groupId(),
+      partialMessage: republishResult.bytesToSend ?? undefined,
+      partsMetadata: partialMsg.partsMetadata(),
+    });
   }
 }
 

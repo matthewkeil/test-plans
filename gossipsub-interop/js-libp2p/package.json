@@ -9,20 +9,20 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@chainsafe/libp2p-gossipsub": "file:../../../../js-libp2p-gossipsub",
-    "@chainsafe/libp2p-noise": "^16.1.0",
-    "@chainsafe/libp2p-yamux": "^7.0.1",
-    "@libp2p/crypto": "^5.0.0",
-    "@libp2p/identify": "^3.0.0",
-    "@libp2p/interface": "^2.7.0",
-    "@libp2p/peer-id": "^5.0.0",
-    "@libp2p/ping": "^3.0.9",
-    "@libp2p/tcp": "^10.0.0",
-    "libp2p": "^2.5.0",
-    "uint8arrays": "^5.0.0"
+    "@chainsafe/libp2p-gossipsub": "file:../../../js-libp2p/packages/gossipsub",
+    "@chainsafe/libp2p-noise": "17.0.0",
+    "@chainsafe/libp2p-yamux": "8.0.0",
+    "@libp2p/crypto": "file:../../../js-libp2p/packages/crypto",
+    "@libp2p/identify": "file:../../../js-libp2p/packages/protocol-identify",
+    "@libp2p/interface": "file:../../../js-libp2p/packages/interface",
+    "@libp2p/peer-id": "file:../../../js-libp2p/packages/peer-id",
+    "@libp2p/ping": "file:../../../js-libp2p/packages/protocol-ping",
+    "@libp2p/tcp": "file:../../../js-libp2p/packages/transport-tcp",
+    "libp2p": "file:../../../js-libp2p/packages/libp2p",
+    "uint8arrays": "^5.1.0"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.15.0",
     "typescript": "^5.0.0"
   }
 }
