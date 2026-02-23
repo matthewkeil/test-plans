@@ -1,11 +1,19 @@
 # Default target
 all: binaries
 
-binaries:
-	cd go-libp2p && go build -linkshared -o gossipsub-bin
+binaries: go-binary rust-binary js-binary
+
+go-binary:
+	cd go-libp2p && go install -buildmode=shared std && go build -linkshared -o gossipsub-bin
+
+rust-binary:
 	cd rust-libp2p && cargo build
-	# Build JS binary
+
+js-binary:
 	cd js-libp2p && npm install && npm run build
+	# Create wrapper script for Shadow to invoke the JS binary
+	printf '#!/bin/sh\nexec node "$$(dirname "$$0")/dist/main.js" "$$@"\n' > js-libp2p/gossipsub-bin
+	chmod +x js-libp2p/gossipsub-bin
 
 # Clean all generated shadow simulation files
 clean:
@@ -73,4 +81,4 @@ test-all-mixed:
 	@echo "Testing all mixed partial messages"
 	@uv run run.py --node_count 6 --composition "all-mixed" --scenario "partial-messages" && uv run checks/partial_messages.py latest --count 1
 
-.PHONY: binaries all clean test test-go test-rust-only test-js test-js-and-go test-js-and-rust test-all-mixed
+.PHONY: binaries all clean test test-go test-rust-only test-js test-js-and-go test-js-and-rust test-all-mixed go-binary rust-binary js-binary
